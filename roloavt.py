@@ -1,77 +1,80 @@
 import asyncio
+import json
 from pathlib import Path
 
-from ffmpeg_writer import FFmpegWriter
-from frame_generator import CharacterState, FrameGenerator
+from frame_generator import FrameGenerator
+from http_streaming_server import HTTPStreamingServer
+from microphone_transcriber import MicrophoneTranscriber, TranscriptionEvent
 
 
 class RoloaVT:
-    def __init__(self) -> None:
-        self.fps = 30
-        self.duration = 10.0
-        self.total_frames = int(self.fps * self.duration)
-        self.frame_size = (512, 512)
+    def __init__(
+        self,
+        host: str = "0.0.0.0",
+        port: int = 8200,
+        locale: str = "ja-JP",
+        server: HTTPStreamingServer | None = None,
+        transcriber: MicrophoneTranscriber | None = None,
+    ) -> None:
         project_directory = Path(__file__).resolve().parent
-        self.frame_generator = FrameGenerator(
-            project_directory / "image",
-            self.frame_size,
-            self.fps,
-        )
-        output_path = project_directory / "output" / "blink.webm"
-        self.ffmpeg_writer = FFmpegWriter(output_path, self.frame_size, self.fps)
+
+        if server is None:
+            frame_generator = FrameGenerator(
+                project_directory / "image",
+                frame_size=(512, 512),
+                fps=30,
+            )
+            server = HTTPStreamingServer(
+                frame_generator=frame_generator,
+                host=host,
+                port=port,
+                output_directory=project_directory / "output",
+            )
+
+        self.server = server
+        self.transcriber = transcriber or MicrophoneTranscriber(locale=locale)
 
     async def run(self) -> None:
-        loop = asyncio.get_running_loop()
-        started_at = loop.time()
-        previous_state: CharacterState | None = None
-        completed = False
+        await self.transcriber.start()
 
-        print(
-            f"Animation started: {self.duration:.0f}s, "
-            f"{self.fps}fps, {self.total_frames} frames"
+        server_task = asyncio.create_task(
+            self.server.run(),
+            name="http-streaming-server",
         )
+        transcription_task = asyncio.create_task(
+            self._print_transcription_events(),
+            name="microphone-transcription",
+        )
+        tasks = {server_task, transcription_task}
 
-        await self.ffmpeg_writer.start()
         try:
-            for index in range(self.total_frames):
-                scheduled_at = started_at + index / self.fps
-                delay = scheduled_at - loop.time()
-                if delay > 0:
-                    await asyncio.sleep(delay)
-
-                frame = self.frame_generator.get_frame(index)
-                if frame.state is not previous_state:
-                    print(
-                        f"{frame.index:03d} {frame.timestamp:5.2f}s "
-                        f"{frame.state.value}"
-                    )
-                    previous_state = frame.state
-
-                await self.write_frame(frame.rgba, frame.timestamp)
-
-            remaining = started_at + self.duration - loop.time()
-            if remaining > 0:
-                await asyncio.sleep(remaining)
-
-            completed = True
+            done, _ = await asyncio.wait(
+                tasks,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in done:
+                task.result()
         finally:
-            if not completed:
-                await self.ffmpeg_writer.abort()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self.transcriber.stop()
 
-        metadata = await self.ffmpeg_writer.close()
-        stream = metadata["streams"][0]
-        format_data = metadata["format"]
-        alpha_mode = stream.get("tags", {}).get("alpha_mode", "missing")
+    async def _print_transcription_events(self) -> None:
+        while True:
+            event = await self.transcriber.next_event()
+            print(self._event_json(event), flush=True)
 
-        print(f"Animation completed: {self.total_frames} frames")
-        print(
-            "WebM created: "
-            f"{self.ffmpeg_writer.output_path} "
-            f"({stream['codec_name']}, {stream['width']}x{stream['height']}, "
-            f"{stream['r_frame_rate']}, {format_data['duration']}s, "
-            f"alpha_mode={alpha_mode})"
+    @staticmethod
+    def _event_json(event: TranscriptionEvent) -> str:
+        payload = {
+            "type": event.type,
+            "text": event.text,
+            "isFinal": event.is_final,
+            "value": event.value,
+            "message": event.message,
+        }
+        return json.dumps(
+            {key: value for key, value in payload.items() if value is not None},
+            ensure_ascii=False,
         )
-        print(f"Preview: {self.ffmpeg_writer.preview_path}")
-
-    async def write_frame(self, rgba: bytes, timestamp: float) -> None:
-        await self.ffmpeg_writer.write(rgba)
