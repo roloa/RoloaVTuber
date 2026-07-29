@@ -34,6 +34,10 @@ build/SpeechBridge.app/Contents/MacOS/SpeechBridge --list-locales
 マイク権限を正しく関連付けるため、文字起こし時は実行ファイルを直接起動せず、
 macOSのLaunchServices経由でアプリを起動します。
 
+Finderから試す場合は、`launch_test.command`をダブルクリックします。30秒間の
+文字起こし結果がターミナルへ表示され、終了後はEnterキーを押すまで画面が
+残ります。
+
 ```bash
 open -W -n -g \
   -o /tmp/speechbridge-output.jsonl \
