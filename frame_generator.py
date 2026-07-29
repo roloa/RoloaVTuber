@@ -5,16 +5,23 @@ from pathlib import Path
 from PIL import Image
 
 
+class AnimationMode(Enum):
+    IDLE = "idle"
+    SPEAKING = "speaking"
+
+
 class CharacterState(Enum):
     NORMAL = "normal"
     HALF_CLOSED = "half_closed"
     EYES_CLOSED = "eyes_closed"
+    MOUTH_OPEN = "mouth_open"
 
 
 @dataclass(frozen=True)
 class AnimationFrame:
     index: int
     timestamp: float
+    mode: AnimationMode
     state: CharacterState
     rgba: bytes
 
@@ -34,21 +41,35 @@ class FrameGenerator:
         self.fps = fps
         self._frames = self._load_frames()
 
-    def get_frame(self, frame_index: int) -> AnimationFrame:
+    def get_frame(
+        self,
+        frame_index: int,
+        mode: AnimationMode = AnimationMode.IDLE,
+    ) -> AnimationFrame:
         if frame_index < 0:
             raise ValueError("frame_index must not be negative")
 
-        state = self.state_at(frame_index)
+        state = self.state_at(frame_index, mode)
         return AnimationFrame(
             index=frame_index,
             timestamp=frame_index / self.fps,
+            mode=mode,
             state=state,
             rgba=self._frames[state],
         )
 
-    def state_at(self, frame_index: int) -> CharacterState:
+    def state_at(
+        self,
+        frame_index: int,
+        mode: AnimationMode = AnimationMode.IDLE,
+    ) -> CharacterState:
         if frame_index < 0:
             raise ValueError("frame_index must not be negative")
+
+        if mode is AnimationMode.SPEAKING:
+            if (frame_index // 5) % 2 == 0:
+                return CharacterState.NORMAL
+            return CharacterState.MOUTH_OPEN
 
         cycle_frame = frame_index % (self.fps * 2)
 

@@ -4,7 +4,7 @@ from aiohttp import web
 
 from audio_data import SynthesizedSpeech
 from ffmpeg_stream import FFmpegStream
-from frame_generator import FrameGenerator
+from frame_generator import AnimationMode, FrameGenerator
 
 
 class StreamingSession:
@@ -17,6 +17,7 @@ class StreamingSession:
         self.frame_generator = frame_generator
         self.ffmpeg_stream = ffmpeg_stream
         self.speech_queue = speech_queue or asyncio.Queue()
+        self.animation_mode = AnimationMode.IDLE
 
     async def run(self, response: web.StreamResponse) -> None:
         await self.ffmpeg_stream.start()
@@ -51,11 +52,22 @@ class StreamingSession:
         loop = asyncio.get_running_loop()
         started_at = loop.time()
         frame_index = 0
+        animation_frame_index = 0
+        previous_mode = self.animation_mode
 
         while True:
-            frame = self.frame_generator.get_frame(frame_index)
+            current_mode = self.animation_mode
+            if current_mode is not previous_mode:
+                animation_frame_index = 0
+                previous_mode = current_mode
+
+            frame = self.frame_generator.get_frame(
+                animation_frame_index,
+                current_mode,
+            )
             await self.ffmpeg_stream.write(frame.rgba)
             frame_index += 1
+            animation_frame_index += 1
 
             scheduled_at = started_at + frame_index / self.frame_generator.fps
             delay = scheduled_at - loop.time()
@@ -82,6 +94,7 @@ class StreamingSession:
 
         try:
             while True:
+                speech_ends_after_chunk = False
                 if current_speech is None:
                     try:
                         current_speech = self.speech_queue.get_nowait()
@@ -90,6 +103,7 @@ class StreamingSession:
                     else:
                         self._validate_speech_format(current_speech)
                         pcm_offset = 0
+                        self.animation_mode = AnimationMode.SPEAKING
 
                 if current_speech is not None:
                     pcm_end = pcm_offset + chunk_size
@@ -99,9 +113,9 @@ class StreamingSession:
                     if len(chunk) < chunk_size:
                         chunk += bytes(chunk_size - len(chunk))
 
-                    if pcm_offset >= len(current_speech.pcm):
-                        self.speech_queue.task_done()
-                        current_speech = None
+                    speech_ends_after_chunk = (
+                        pcm_offset >= len(current_speech.pcm)
+                    )
 
                 await self.ffmpeg_stream.write_audio(chunk)
                 chunk_index += 1
@@ -110,9 +124,15 @@ class StreamingSession:
                 delay = scheduled_at - loop.time()
                 if delay > 0:
                     await asyncio.sleep(delay)
+
+                if speech_ends_after_chunk:
+                    self.speech_queue.task_done()
+                    current_speech = None
+                    self.animation_mode = AnimationMode.IDLE
         finally:
             if current_speech is not None:
                 self.speech_queue.task_done()
+            self.animation_mode = AnimationMode.IDLE
 
     def _validate_speech_format(self, speech: SynthesizedSpeech) -> None:
         expected = (

@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 
 from audio_data import SynthesizedSpeech
+from frame_generator import AnimationMode
 from streaming_session import StreamingSession
 
 
@@ -9,7 +10,11 @@ class FakeFrameGenerator:
     frame_size = (1, 1)
     fps = 30
 
-    def get_frame(self, frame_index: int) -> SimpleNamespace:
+    def get_frame(
+        self,
+        frame_index: int,
+        mode: AnimationMode = AnimationMode.IDLE,
+    ) -> SimpleNamespace:
         return SimpleNamespace(rgba=b"\x00\x00\x00\x00")
 
 
@@ -85,3 +90,36 @@ async def test_session_sends_queued_speech_then_silence() -> None:
     assert ffmpeg_stream.audio_chunks[1] == (
         b"\x01\x02" * 120 + bytes(720)
     )
+    assert session.animation_mode is AnimationMode.IDLE
+
+
+async def test_audio_changes_animation_mode_while_pcm_is_playing() -> None:
+    ffmpeg_stream = FakeFFmpegStream()
+    speech_queue = asyncio.Queue()
+    speech_queue.put_nowait(
+        SynthesizedSpeech(
+            text="テスト",
+            pcm=b"\x01\x02" * 480,
+            sample_rate=24000,
+            channels=1,
+            sample_width=2,
+            speaker_id=60,
+        )
+    )
+    session = StreamingSession(
+        FakeFrameGenerator(),
+        ffmpeg_stream,
+        speech_queue,
+    )
+    producer = asyncio.create_task(session._produce_audio())
+
+    try:
+        while not ffmpeg_stream.audio_chunks:
+            await asyncio.sleep(0)
+
+        assert session.animation_mode is AnimationMode.SPEAKING
+        await asyncio.sleep(0.03)
+        assert session.animation_mode is AnimationMode.IDLE
+    finally:
+        producer.cancel()
+        await asyncio.gather(producer, return_exceptions=True)
