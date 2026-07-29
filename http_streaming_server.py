@@ -20,11 +20,15 @@ class HTTPStreamingServer:
         speech_queue: asyncio.Queue[SynthesizedSpeech] | None = None,
         subtitle_state: SubtitleState | None = None,
     ) -> None:
+        project_directory = Path(__file__).resolve().parent
         self.frame_generator = frame_generator
         self.host = host
         self.port = port
         self.output_directory = output_directory or (
-            Path(__file__).resolve().parent / "output"
+            project_directory / "output"
+        )
+        self.subtitle_overlay_path = (
+            project_directory / "subtitle-overlay.html"
         )
         self.speech_queue = speech_queue or asyncio.Queue()
         self.subtitle_state = subtitle_state or SubtitleState()
@@ -37,6 +41,10 @@ class HTTPStreamingServer:
                 web.get("/obs.html", self._obs),
                 web.get("/stream.webm", self._stream),
                 web.get("/api/subtitle", self._subtitle),
+                web.get(
+                    "/subtitle-overlay.html",
+                    self._subtitle_overlay,
+                ),
             ]
         )
 
@@ -49,6 +57,10 @@ class HTTPStreamingServer:
         print(f"RoloaVTuber server: http://{self.host}:{self.port}")
         print(f"Preview: http://127.0.0.1:{self.port}/preview.html")
         print(f"OBS: http://<MacのIPアドレス>:{self.port}/obs.html")
+        print(
+            "Subtitle: "
+            f"http://<MacのIPアドレス>:{self.port}/subtitle-overlay.html"
+        )
 
         try:
             await asyncio.Event().wait()
@@ -80,6 +92,18 @@ class HTTPStreamingServer:
                 "text": subtitle.text,
                 "revision": subtitle.revision,
             },
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Pragma": "no-cache",
+            },
+        )
+
+    async def _subtitle_overlay(
+        self,
+        request: web.Request,
+    ) -> web.FileResponse:
+        return web.FileResponse(
+            self.subtitle_overlay_path,
             headers={
                 "Cache-Control": "no-store, no-cache, must-revalidate",
                 "Pragma": "no-cache",
