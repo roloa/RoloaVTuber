@@ -19,6 +19,7 @@ class RoloaVT:
         voicevox: VoicevoxBridge | None = None,
     ) -> None:
         project_directory = Path(__file__).resolve().parent
+        voicevox = voicevox or VoicevoxBridge()
 
         if server is None:
             frame_generator = FrameGenerator(
@@ -31,11 +32,12 @@ class RoloaVT:
                 host=host,
                 port=port,
                 output_directory=project_directory / "output",
+                speech_queue=voicevox.speech_queue,
             )
 
         self.server = server
         self.transcriber = transcriber or MicrophoneTranscriber(locale=locale)
-        self.voicevox = voicevox or VoicevoxBridge()
+        self.voicevox = voicevox
 
     async def run(self) -> None:
         await self.transcriber.start()

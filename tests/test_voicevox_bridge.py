@@ -1,8 +1,20 @@
 import asyncio
+import io
+import wave
 
 import httpx
 
 from voicevox_bridge import SynthesizedSpeech, VoicevoxBridge
+
+
+def create_wav(pcm: bytes) -> bytes:
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setframerate(24000)
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.writeframes(pcm)
+    return output.getvalue()
 
 
 async def test_final_text_is_synthesized_and_added_to_speech_queue() -> None:
@@ -29,7 +41,7 @@ async def test_final_text_is_synthesized_and_added_to_speech_queue() -> None:
         if request.url.path == "/synthesis":
             return httpx.Response(
                 200,
-                content=b"RIFF-test-wave",
+                content=create_wav(b"\x01\x02\x03\x04"),
                 headers={"Content-Type": "audio/wav"},
             )
         raise AssertionError(f"Unexpected request: {request.url}")
@@ -49,7 +61,10 @@ async def test_final_text_is_synthesized_and_added_to_speech_queue() -> None:
 
     assert speech == SynthesizedSpeech(
         text="こんにちは",
-        wav=b"RIFF-test-wave",
+        pcm=b"\x01\x02\x03\x04",
+        sample_rate=24000,
+        channels=1,
+        sample_width=2,
         speaker_id=60,
     )
     assert [request.url.path for request in requests] == [

@@ -1,6 +1,7 @@
 import asyncio
 from types import SimpleNamespace
 
+from audio_data import SynthesizedSpeech
 from streaming_session import StreamingSession
 
 
@@ -57,3 +58,30 @@ async def test_session_produces_realtime_silent_pcm_and_stops() -> None:
     assert ffmpeg_stream.stopped
     assert len(ffmpeg_stream.audio_chunks) >= 2
     assert all(chunk == bytes(960) for chunk in ffmpeg_stream.audio_chunks)
+
+
+async def test_session_sends_queued_speech_then_silence() -> None:
+    ffmpeg_stream = FakeFFmpegStream()
+    speech_queue = asyncio.Queue()
+    speech_queue.put_nowait(
+        SynthesizedSpeech(
+            text="テスト",
+            pcm=b"\x01\x02" * 600,
+            sample_rate=24000,
+            channels=1,
+            sample_width=2,
+            speaker_id=60,
+        )
+    )
+    session = StreamingSession(
+        FakeFrameGenerator(),
+        ffmpeg_stream,
+        speech_queue,
+    )
+
+    await session.run(FakeResponse())
+
+    assert ffmpeg_stream.audio_chunks[0] == b"\x01\x02" * 480
+    assert ffmpeg_stream.audio_chunks[1] == (
+        b"\x01\x02" * 120 + bytes(720)
+    )

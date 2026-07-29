@@ -1,18 +1,12 @@
 import asyncio
-from dataclasses import dataclass
 
 import httpx
+
+from audio_data import SynthesizedSpeech
 
 
 VOICEVOX_BASE_URL = "http://127.0.0.1:50021"
 DEFAULT_SPEAKER_ID = 60
-
-
-@dataclass(frozen=True)
-class SynthesizedSpeech:
-    text: str
-    wav: bytes
-    speaker_id: int
 
 
 class VoicevoxBridge:
@@ -57,15 +51,18 @@ class VoicevoxBridge:
             },
         )
         query_response.raise_for_status()
+        audio_query = query_response.json()
+        audio_query["outputSamplingRate"] = 24000
+        audio_query["outputStereo"] = False
 
         synthesis_response = await client.post(
             "/synthesis",
             params={"speaker": self.speaker_id},
-            json=query_response.json(),
+            json=audio_query,
         )
         synthesis_response.raise_for_status()
 
-        return SynthesizedSpeech(
+        return SynthesizedSpeech.from_wav(
             text=text,
             wav=synthesis_response.content,
             speaker_id=self.speaker_id,

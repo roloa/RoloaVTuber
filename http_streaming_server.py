@@ -3,6 +3,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from audio_data import SynthesizedSpeech
 from ffmpeg_stream import FFmpegStream
 from frame_generator import FrameGenerator
 from streaming_session import StreamingSession
@@ -15,6 +16,7 @@ class HTTPStreamingServer:
         host: str = "0.0.0.0",
         port: int = 8200,
         output_directory: Path | None = None,
+        speech_queue: asyncio.Queue[SynthesizedSpeech] | None = None,
     ) -> None:
         self.frame_generator = frame_generator
         self.host = host
@@ -22,6 +24,7 @@ class HTTPStreamingServer:
         self.output_directory = output_directory or (
             Path(__file__).resolve().parent / "output"
         )
+        self.speech_queue = speech_queue or asyncio.Queue()
         self._stream_lock = asyncio.Lock()
         self.app = web.Application()
         self.app.add_routes(
@@ -89,7 +92,11 @@ class HTTPStreamingServer:
                 self.frame_generator.fps,
                 self.output_directory / "ffmpeg-stream.log",
             )
-            session = StreamingSession(self.frame_generator, ffmpeg_stream)
+            session = StreamingSession(
+                self.frame_generator,
+                ffmpeg_stream,
+                self.speech_queue,
+            )
 
             try:
                 await session.run(response)
@@ -134,7 +141,7 @@ class HTTPStreamingServer:
   </style>
 </head>
 <body>
-  <video id="stream" autoplay muted playsinline></video>
+  <video id="stream" autoplay playsinline></video>
   <script>
     const video = document.getElementById("stream");
     let reconnectTimer;

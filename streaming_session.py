@@ -2,6 +2,7 @@ import asyncio
 
 from aiohttp import web
 
+from audio_data import SynthesizedSpeech
 from ffmpeg_stream import FFmpegStream
 from frame_generator import FrameGenerator
 
@@ -11,9 +12,11 @@ class StreamingSession:
         self,
         frame_generator: FrameGenerator,
         ffmpeg_stream: FFmpegStream,
+        speech_queue: asyncio.Queue[SynthesizedSpeech] | None = None,
     ) -> None:
         self.frame_generator = frame_generator
         self.ffmpeg_stream = ffmpeg_stream
+        self.speech_queue = speech_queue or asyncio.Queue()
 
     async def run(self, response: web.StreamResponse) -> None:
         await self.ffmpeg_stream.start()
@@ -22,8 +25,8 @@ class StreamingSession:
             name="produce-animation-frames",
         )
         audio_producer = asyncio.create_task(
-            self._produce_silent_audio(),
-            name="produce-silent-audio",
+            self._produce_audio(),
+            name="produce-audio",
         )
         consumer = asyncio.create_task(
             self._send_webm(response),
@@ -59,7 +62,7 @@ class StreamingSession:
             if delay > 0:
                 await asyncio.sleep(delay)
 
-    async def _produce_silent_audio(self) -> None:
+    async def _produce_audio(self) -> None:
         chunk_duration = 0.02
         samples_per_chunk = int(
             self.ffmpeg_stream.audio_sample_rate * chunk_duration
@@ -74,15 +77,58 @@ class StreamingSession:
         loop = asyncio.get_running_loop()
         started_at = loop.time()
         chunk_index = 0
+        current_speech: SynthesizedSpeech | None = None
+        pcm_offset = 0
 
-        while True:
-            await self.ffmpeg_stream.write_audio(silence)
-            chunk_index += 1
+        try:
+            while True:
+                if current_speech is None:
+                    try:
+                        current_speech = self.speech_queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        chunk = silence
+                    else:
+                        self._validate_speech_format(current_speech)
+                        pcm_offset = 0
 
-            scheduled_at = started_at + chunk_index * chunk_duration
-            delay = scheduled_at - loop.time()
-            if delay > 0:
-                await asyncio.sleep(delay)
+                if current_speech is not None:
+                    pcm_end = pcm_offset + chunk_size
+                    chunk = current_speech.pcm[pcm_offset:pcm_end]
+                    pcm_offset = pcm_end
+
+                    if len(chunk) < chunk_size:
+                        chunk += bytes(chunk_size - len(chunk))
+
+                    if pcm_offset >= len(current_speech.pcm):
+                        self.speech_queue.task_done()
+                        current_speech = None
+
+                await self.ffmpeg_stream.write_audio(chunk)
+                chunk_index += 1
+
+                scheduled_at = started_at + chunk_index * chunk_duration
+                delay = scheduled_at - loop.time()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+        finally:
+            if current_speech is not None:
+                self.speech_queue.task_done()
+
+    def _validate_speech_format(self, speech: SynthesizedSpeech) -> None:
+        expected = (
+            self.ffmpeg_stream.audio_sample_rate,
+            self.ffmpeg_stream.audio_channels,
+            self.ffmpeg_stream.audio_sample_width,
+        )
+        actual = (
+            speech.sample_rate,
+            speech.channels,
+            speech.sample_width,
+        )
+        if actual != expected:
+            raise ValueError(
+                f"PCM format must be {expected}, got {actual}"
+            )
 
     async def _send_webm(self, response: web.StreamResponse) -> None:
         while chunk := await self.ffmpeg_stream.read():
