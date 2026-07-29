@@ -22,8 +22,6 @@ fi
 
 "${FFPLAY_PATH}" \
   -hide_banner \
-  -fflags nobuffer \
-  -flags low_delay \
   -window_title "RoloaVTuber Preview" \
   "${STREAM_URL}"
 FFPLAY_STATUS=$?
