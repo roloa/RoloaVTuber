@@ -7,6 +7,7 @@ from audio_data import SynthesizedSpeech
 from ffmpeg_stream import FFmpegStream
 from frame_generator import FrameGenerator
 from streaming_session import StreamingSession
+from subtitle_state import SubtitleState
 
 
 class HTTPStreamingServer:
@@ -17,6 +18,7 @@ class HTTPStreamingServer:
         port: int = 8200,
         output_directory: Path | None = None,
         speech_queue: asyncio.Queue[SynthesizedSpeech] | None = None,
+        subtitle_state: SubtitleState | None = None,
     ) -> None:
         self.frame_generator = frame_generator
         self.host = host
@@ -25,6 +27,7 @@ class HTTPStreamingServer:
             Path(__file__).resolve().parent / "output"
         )
         self.speech_queue = speech_queue or asyncio.Queue()
+        self.subtitle_state = subtitle_state or SubtitleState()
         self._stream_lock = asyncio.Lock()
         self.app = web.Application()
         self.app.add_routes(
@@ -33,6 +36,7 @@ class HTTPStreamingServer:
                 web.get("/preview.html", self._preview),
                 web.get("/obs.html", self._obs),
                 web.get("/stream.webm", self._stream),
+                web.get("/api/subtitle", self._subtitle),
             ]
         )
 
@@ -69,6 +73,19 @@ class HTTPStreamingServer:
             content_type="text/html",
         )
 
+    async def _subtitle(self, request: web.Request) -> web.Response:
+        subtitle = self.subtitle_state.current()
+        return web.json_response(
+            {
+                "text": subtitle.text,
+                "revision": subtitle.revision,
+            },
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Pragma": "no-cache",
+            },
+        )
+
     async def _stream(self, request: web.Request) -> web.StreamResponse:
         if self._stream_lock.locked():
             raise web.HTTPServiceUnavailable(
@@ -96,6 +113,7 @@ class HTTPStreamingServer:
                 self.frame_generator,
                 ffmpeg_stream,
                 self.speech_queue,
+                self.subtitle_state,
             )
 
             try:

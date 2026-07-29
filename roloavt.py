@@ -5,6 +5,7 @@ from pathlib import Path
 from frame_generator import FrameGenerator
 from http_streaming_server import HTTPStreamingServer
 from microphone_transcriber import MicrophoneTranscriber, TranscriptionEvent
+from subtitle_state import SubtitleState
 from voicevox_bridge import VoicevoxBridge
 
 
@@ -17,9 +18,11 @@ class RoloaVT:
         server: HTTPStreamingServer | None = None,
         transcriber: MicrophoneTranscriber | None = None,
         voicevox: VoicevoxBridge | None = None,
+        subtitle_state: SubtitleState | None = None,
     ) -> None:
         project_directory = Path(__file__).resolve().parent
         voicevox = voicevox or VoicevoxBridge()
+        subtitle_state = subtitle_state or SubtitleState()
 
         if server is None:
             frame_generator = FrameGenerator(
@@ -33,11 +36,13 @@ class RoloaVT:
                 port=port,
                 output_directory=project_directory / "output",
                 speech_queue=voicevox.speech_queue,
+                subtitle_state=subtitle_state,
             )
 
         self.server = server
         self.transcriber = transcriber or MicrophoneTranscriber(locale=locale)
         self.voicevox = voicevox
+        self.subtitle_state = subtitle_state
 
     async def run(self) -> None:
         await self.transcriber.start()
