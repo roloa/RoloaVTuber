@@ -21,11 +21,15 @@ class StreamingSession:
             self._produce_frames(),
             name="produce-animation-frames",
         )
+        audio_producer = asyncio.create_task(
+            self._produce_silent_audio(),
+            name="produce-silent-audio",
+        )
         consumer = asyncio.create_task(
             self._send_webm(response),
             name="send-webm-stream",
         )
-        tasks = {producer, consumer}
+        tasks = {producer, audio_producer, consumer}
 
         try:
             done, _ = await asyncio.wait(
@@ -51,6 +55,31 @@ class StreamingSession:
             frame_index += 1
 
             scheduled_at = started_at + frame_index / self.frame_generator.fps
+            delay = scheduled_at - loop.time()
+            if delay > 0:
+                await asyncio.sleep(delay)
+
+    async def _produce_silent_audio(self) -> None:
+        chunk_duration = 0.02
+        samples_per_chunk = int(
+            self.ffmpeg_stream.audio_sample_rate * chunk_duration
+        )
+        chunk_size = (
+            samples_per_chunk
+            * self.ffmpeg_stream.audio_channels
+            * self.ffmpeg_stream.audio_sample_width
+        )
+        silence = bytes(chunk_size)
+
+        loop = asyncio.get_running_loop()
+        started_at = loop.time()
+        chunk_index = 0
+
+        while True:
+            await self.ffmpeg_stream.write_audio(silence)
+            chunk_index += 1
+
+            scheduled_at = started_at + chunk_index * chunk_duration
             delay = scheduled_at - loop.time()
             if delay > 0:
                 await asyncio.sleep(delay)
