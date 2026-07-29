@@ -5,6 +5,7 @@ from pathlib import Path
 from frame_generator import FrameGenerator
 from http_streaming_server import HTTPStreamingServer
 from microphone_transcriber import MicrophoneTranscriber, TranscriptionEvent
+from voicevox_bridge import VoicevoxBridge
 
 
 class RoloaVT:
@@ -15,6 +16,7 @@ class RoloaVT:
         locale: str = "ja-JP",
         server: HTTPStreamingServer | None = None,
         transcriber: MicrophoneTranscriber | None = None,
+        voicevox: VoicevoxBridge | None = None,
     ) -> None:
         project_directory = Path(__file__).resolve().parent
 
@@ -33,6 +35,7 @@ class RoloaVT:
 
         self.server = server
         self.transcriber = transcriber or MicrophoneTranscriber(locale=locale)
+        self.voicevox = voicevox or VoicevoxBridge()
 
     async def run(self) -> None:
         await self.transcriber.start()
@@ -42,10 +45,14 @@ class RoloaVT:
             name="http-streaming-server",
         )
         transcription_task = asyncio.create_task(
-            self._print_transcription_events(),
+            self._process_transcription_events(),
             name="microphone-transcription",
         )
-        tasks = {server_task, transcription_task}
+        voicevox_task = asyncio.create_task(
+            self.voicevox.run(),
+            name="voicevox-synthesis",
+        )
+        tasks = {server_task, transcription_task, voicevox_task}
 
         try:
             done, _ = await asyncio.wait(
@@ -60,10 +67,12 @@ class RoloaVT:
             await asyncio.gather(*tasks, return_exceptions=True)
             await self.transcriber.stop()
 
-    async def _print_transcription_events(self) -> None:
+    async def _process_transcription_events(self) -> None:
         while True:
             event = await self.transcriber.next_event()
             print(self._event_json(event), flush=True)
+            if event.is_final and event.text:
+                await self.voicevox.submit(event.text)
 
     @staticmethod
     def _event_json(event: TranscriptionEvent) -> str:
