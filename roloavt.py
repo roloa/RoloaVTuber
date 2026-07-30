@@ -6,6 +6,8 @@ from frame_generator import FrameGenerator
 from http_streaming_server import HTTPStreamingServer
 from microphone_transcriber import MicrophoneTranscriber, TranscriptionEvent
 from subtitle_state import SubtitleState
+from twitch_auth import DEFAULT_AUTH_PATH, load_auth
+from twitch_chat_client import TwitchChatClient, TwitchComment
 from voicevox_bridge import VoicevoxBridge
 
 
@@ -19,6 +21,7 @@ class RoloaVT:
         transcriber: MicrophoneTranscriber | None = None,
         voicevox: VoicevoxBridge | None = None,
         subtitle_state: SubtitleState | None = None,
+        twitch_chat: TwitchChatClient | None = None,
     ) -> None:
         project_directory = Path(__file__).resolve().parent
         voicevox = voicevox or VoicevoxBridge()
@@ -43,6 +46,15 @@ class RoloaVT:
         self.transcriber = transcriber or MicrophoneTranscriber(locale=locale)
         self.voicevox = voicevox
         self.subtitle_state = subtitle_state
+        if twitch_chat is None:
+            twitch_auth = load_auth(DEFAULT_AUTH_PATH)
+            if twitch_auth is None:
+                raise RuntimeError(
+                    "Twitch authentication is missing. "
+                    "Run launch_twitch_auth.command first."
+                )
+            twitch_chat = TwitchChatClient(twitch_auth)
+        self.twitch_chat = twitch_chat
 
     async def run(self) -> None:
         await self.transcriber.start()
@@ -59,7 +71,21 @@ class RoloaVT:
             self.voicevox.run(),
             name="voicevox-synthesis",
         )
-        tasks = {server_task, transcription_task, voicevox_task}
+        twitch_receiver_task = asyncio.create_task(
+            self.twitch_chat.run(),
+            name="twitch-chat-receiver",
+        )
+        twitch_logger_task = asyncio.create_task(
+            self._log_twitch_comments(),
+            name="twitch-chat-logger",
+        )
+        tasks = {
+            server_task,
+            transcription_task,
+            voicevox_task,
+            twitch_receiver_task,
+            twitch_logger_task,
+        }
 
         try:
             done, _ = await asyncio.wait(
@@ -81,6 +107,11 @@ class RoloaVT:
             if event.is_final and event.text:
                 await self.voicevox.submit(event.text)
 
+    async def _log_twitch_comments(self) -> None:
+        while True:
+            comment = await self.twitch_chat.next_comment()
+            print(self._twitch_comment_json(comment), flush=True)
+
     @staticmethod
     def _event_json(event: TranscriptionEvent) -> str:
         payload = {
@@ -92,5 +123,18 @@ class RoloaVT:
         }
         return json.dumps(
             {key: value for key, value in payload.items() if value is not None},
+            ensure_ascii=False,
+        )
+
+    @staticmethod
+    def _twitch_comment_json(comment: TwitchComment) -> str:
+        return json.dumps(
+            {
+                "type": "twitch_comment",
+                "messageId": comment.message_id,
+                "userId": comment.user_id,
+                "userName": comment.user_name,
+                "text": comment.text,
+            },
             ensure_ascii=False,
         )

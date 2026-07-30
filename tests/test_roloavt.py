@@ -2,6 +2,7 @@ import asyncio
 
 from microphone_transcriber import TranscriptionEvent
 from roloavt import RoloaVT
+from twitch_chat_client import TwitchComment
 
 
 class FakeTranscriber:
@@ -54,16 +55,40 @@ class FakeVoicevox:
         self.submitted.set()
 
 
+class FakeTwitchChat:
+    def __init__(self) -> None:
+        self.started = False
+        self.comment_sent = False
+
+    async def run(self) -> None:
+        self.started = True
+        await asyncio.Event().wait()
+
+    async def next_comment(self) -> TwitchComment:
+        if not self.comment_sent:
+            self.comment_sent = True
+            return TwitchComment(
+                message_id="message-1",
+                user_id="viewer-1",
+                user_name="Viewer",
+                text="コメント",
+            )
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
 async def test_run_starts_streaming_and_transcription_together(
     capsys,
 ) -> None:
     transcriber = FakeTranscriber()
     voicevox = FakeVoicevox()
+    twitch_chat = FakeTwitchChat()
     server = FakeServer(voicevox)
     app = RoloaVT(
         server=server,
         transcriber=transcriber,
         voicevox=voicevox,
+        twitch_chat=twitch_chat,
     )
 
     await app.run()
@@ -72,8 +97,11 @@ async def test_run_starts_streaming_and_transcription_together(
     assert transcriber.started
     assert transcriber.stopped
     assert voicevox.started
+    assert twitch_chat.started
     assert voicevox.texts == ["テスト"]
     assert (
         capsys.readouterr().out
         == '{"type": "final", "text": "テスト", "isFinal": true}\n'
+        '{"type": "twitch_comment", "messageId": "message-1", '
+        '"userId": "viewer-1", "userName": "Viewer", "text": "コメント"}\n'
     )
