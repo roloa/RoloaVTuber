@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from pathlib import Path
 
 from aiohttp import web
@@ -8,6 +9,7 @@ from ffmpeg_stream import FFmpegStream
 from frame_generator import FrameGenerator
 from streaming_session import StreamingSession
 from subtitle_state import SubtitleState
+from twitch_speech_worker import TwitchSpeech
 
 
 class HTTPStreamingServer:
@@ -19,6 +21,7 @@ class HTTPStreamingServer:
         output_directory: Path | None = None,
         speech_queue: asyncio.Queue[SynthesizedSpeech] | None = None,
         subtitle_state: SubtitleState | None = None,
+        twitch_audio_queue: asyncio.Queue[TwitchSpeech] | None = None,
     ) -> None:
         project_directory = Path(__file__).resolve().parent
         self.frame_generator = frame_generator
@@ -30,8 +33,13 @@ class HTTPStreamingServer:
         self.subtitle_overlay_path = (
             project_directory / "subtitle-overlay.html"
         )
+        self.twitch_speech_player_path = (
+            project_directory / "twitch-speech-player.html"
+        )
+        self.zundamon_image_path = project_directory / "image" / "zundamon.png"
         self.speech_queue = speech_queue or asyncio.Queue()
         self.subtitle_state = subtitle_state or SubtitleState()
+        self.twitch_audio_queue = twitch_audio_queue or asyncio.Queue()
         self._stream_lock = asyncio.Lock()
         self.app = web.Application()
         self.app.add_routes(
@@ -41,6 +49,18 @@ class HTTPStreamingServer:
                 web.get("/obs.html", self._obs),
                 web.get("/stream.webm", self._stream),
                 web.get("/api/subtitle", self._subtitle),
+                web.post(
+                    "/api/twitch-speech/next",
+                    self._next_twitch_speech,
+                ),
+                web.get(
+                    "/twitch-speech-player.html",
+                    self._twitch_speech_player,
+                ),
+                web.get(
+                    "/image/zundamon.png",
+                    self._zundamon_image,
+                ),
                 web.get(
                     "/subtitle-overlay.html",
                     self._subtitle_overlay,
@@ -60,6 +80,10 @@ class HTTPStreamingServer:
         print(
             "Subtitle: "
             f"http://<MacのIPアドレス>:{self.port}/subtitle-overlay.html"
+        )
+        print(
+            "Twitch speech: "
+            f"http://<MacのIPアドレス>:{self.port}/twitch-speech-player.html"
         )
 
         try:
@@ -109,6 +133,54 @@ class HTTPStreamingServer:
                 "Pragma": "no-cache",
             },
         )
+
+    async def _next_twitch_speech(
+        self,
+        request: web.Request,
+    ) -> web.Response:
+        headers = {
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+        }
+        try:
+            speech = self.twitch_audio_queue.get_nowait()
+        except asyncio.QueueEmpty:
+            return web.Response(status=204, headers=headers)
+
+        try:
+            return web.json_response(
+                {
+                    "messageId": speech.message_id,
+                    "userName": speech.user_name,
+                    "text": speech.text,
+                    "speakerId": speech.speaker_id,
+                    "audio": {
+                        "contentType": "audio/wav",
+                        "base64": base64.b64encode(speech.wav).decode("ascii"),
+                    },
+                },
+                headers=headers,
+            )
+        finally:
+            self.twitch_audio_queue.task_done()
+
+    async def _twitch_speech_player(
+        self,
+        request: web.Request,
+    ) -> web.FileResponse:
+        return web.FileResponse(
+            self.twitch_speech_player_path,
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Pragma": "no-cache",
+            },
+        )
+
+    async def _zundamon_image(
+        self,
+        request: web.Request,
+    ) -> web.FileResponse:
+        return web.FileResponse(self.zundamon_image_path)
 
     async def _stream(self, request: web.Request) -> web.StreamResponse:
         if self._stream_lock.locked():

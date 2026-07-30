@@ -28,6 +28,7 @@ class RoloaVT:
         project_directory = Path(__file__).resolve().parent
         voicevox = voicevox or VoicevoxBridge()
         subtitle_state = subtitle_state or SubtitleState()
+        twitch_speech = twitch_speech or TwitchSpeechWorker()
 
         if server is None:
             frame_generator = FrameGenerator(
@@ -42,6 +43,7 @@ class RoloaVT:
                 output_directory=project_directory / "output",
                 speech_queue=voicevox.speech_queue,
                 subtitle_state=subtitle_state,
+                twitch_audio_queue=twitch_speech.audio_queue,
             )
 
         self.server = server
@@ -57,7 +59,7 @@ class RoloaVT:
                 )
             twitch_chat = TwitchChatClient(twitch_auth)
         self.twitch_chat = twitch_chat
-        self.twitch_speech = twitch_speech or TwitchSpeechWorker()
+        self.twitch_speech = twitch_speech
 
     async def run(self) -> None:
         await self.transcriber.start()
