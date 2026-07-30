@@ -4,6 +4,7 @@ from pathlib import Path
 
 from frame_generator import FrameGenerator
 from http_streaming_server import HTTPStreamingServer
+from mac_audio_player import MacAudioPlayer
 from microphone_transcriber import MicrophoneTranscriber, TranscriptionEvent
 from subtitle_state import SubtitleState
 from twitch_auth import DEFAULT_AUTH_PATH, load_auth
@@ -24,11 +25,13 @@ class RoloaVT:
         subtitle_state: SubtitleState | None = None,
         twitch_chat: TwitchChatClient | None = None,
         twitch_speech: TwitchSpeechWorker | None = None,
+        mac_audio_player: MacAudioPlayer | None = None,
     ) -> None:
         project_directory = Path(__file__).resolve().parent
         voicevox = voicevox or VoicevoxBridge()
         subtitle_state = subtitle_state or SubtitleState()
         twitch_speech = twitch_speech or TwitchSpeechWorker()
+        mac_audio_player = mac_audio_player or MacAudioPlayer()
 
         if server is None:
             frame_generator = FrameGenerator(
@@ -44,6 +47,7 @@ class RoloaVT:
                 speech_queue=voicevox.speech_queue,
                 subtitle_state=subtitle_state,
                 twitch_audio_queue=twitch_speech.audio_queue,
+                mac_audio_player=mac_audio_player,
             )
 
         self.server = server
@@ -60,6 +64,7 @@ class RoloaVT:
             twitch_chat = TwitchChatClient(twitch_auth)
         self.twitch_chat = twitch_chat
         self.twitch_speech = twitch_speech
+        self.mac_audio_player = mac_audio_player
 
     async def run(self) -> None:
         await self.transcriber.start()
@@ -88,6 +93,10 @@ class RoloaVT:
             self.twitch_speech.run(),
             name="twitch-speech-synthesis",
         )
+        mac_audio_player_task = asyncio.create_task(
+            self.mac_audio_player.run(),
+            name="mac-audio-player",
+        )
         tasks = {
             server_task,
             transcription_task,
@@ -95,6 +104,7 @@ class RoloaVT:
             twitch_receiver_task,
             twitch_processor_task,
             twitch_speech_task,
+            mac_audio_player_task,
         }
 
         try:

@@ -7,6 +7,7 @@ from aiohttp import web
 from audio_data import SynthesizedSpeech
 from ffmpeg_stream import FFmpegStream
 from frame_generator import FrameGenerator
+from mac_audio_player import MacAudioPlayer
 from streaming_session import StreamingSession
 from subtitle_state import SubtitleState
 from twitch_speech_worker import TwitchSpeech
@@ -22,6 +23,7 @@ class HTTPStreamingServer:
         speech_queue: asyncio.Queue[SynthesizedSpeech] | None = None,
         subtitle_state: SubtitleState | None = None,
         twitch_audio_queue: asyncio.Queue[TwitchSpeech] | None = None,
+        mac_audio_player: MacAudioPlayer | None = None,
     ) -> None:
         project_directory = Path(__file__).resolve().parent
         self.frame_generator = frame_generator
@@ -40,6 +42,7 @@ class HTTPStreamingServer:
         self.speech_queue = speech_queue or asyncio.Queue()
         self.subtitle_state = subtitle_state or SubtitleState()
         self.twitch_audio_queue = twitch_audio_queue or asyncio.Queue()
+        self.mac_audio_player = mac_audio_player
         self._stream_lock = asyncio.Lock()
         self.app = web.Application()
         self.app.add_routes(
@@ -148,6 +151,8 @@ class HTTPStreamingServer:
             return web.Response(status=204, headers=headers)
 
         try:
+            if self.mac_audio_player is not None:
+                await self.mac_audio_player.submit(speech.wav)
             return web.json_response(
                 {
                     "messageId": speech.message_id,

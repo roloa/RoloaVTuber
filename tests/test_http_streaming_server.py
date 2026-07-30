@@ -15,6 +15,14 @@ class FakeFrameGenerator:
     fps = 30
 
 
+class FakeMacAudioPlayer:
+    def __init__(self) -> None:
+        self.wavs: list[bytes] = []
+
+    async def submit(self, wav: bytes) -> None:
+        self.wavs.append(wav)
+
+
 async def test_subtitle_api_returns_latest_text_without_cache() -> None:
     subtitle_state = SubtitleState()
     subtitle_state.update("最新の字幕です。")
@@ -73,9 +81,11 @@ async def test_twitch_speech_api_dequeues_metadata_and_base64_wav() -> None:
             speaker_id=3,
         )
     )
+    mac_audio_player = FakeMacAudioPlayer()
     server = HTTPStreamingServer(
         frame_generator=FakeFrameGenerator(),
         twitch_audio_queue=audio_queue,
+        mac_audio_player=mac_audio_player,  # type: ignore[arg-type]
     )
 
     response = await server._next_twitch_speech(None)
@@ -95,6 +105,7 @@ async def test_twitch_speech_api_dequeues_metadata_and_base64_wav() -> None:
             "base64": base64.b64encode(b"RIFF-test-wav").decode("ascii"),
         },
     }
+    assert mac_audio_player.wavs == [b"RIFF-test-wav"]
     assert audio_queue.empty()
     await asyncio.wait_for(audio_queue.join(), timeout=0.1)
 

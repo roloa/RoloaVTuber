@@ -98,6 +98,15 @@ class FakeTwitchSpeech:
         self.submitted.set()
 
 
+class FakeMacAudioPlayer:
+    def __init__(self) -> None:
+        self.started = False
+
+    async def run(self) -> None:
+        self.started = True
+        await asyncio.Event().wait()
+
+
 async def test_run_starts_streaming_and_transcription_together(
     capsys,
 ) -> None:
@@ -105,6 +114,7 @@ async def test_run_starts_streaming_and_transcription_together(
     voicevox = FakeVoicevox()
     twitch_chat = FakeTwitchChat()
     twitch_speech = FakeTwitchSpeech()
+    mac_audio_player = FakeMacAudioPlayer()
     server = FakeServer(voicevox, twitch_speech)
     app = RoloaVT(
         server=server,
@@ -112,6 +122,7 @@ async def test_run_starts_streaming_and_transcription_together(
         voicevox=voicevox,
         twitch_chat=twitch_chat,
         twitch_speech=twitch_speech,
+        mac_audio_player=mac_audio_player,
     )
 
     await app.run()
@@ -122,6 +133,7 @@ async def test_run_starts_streaming_and_transcription_together(
     assert voicevox.started
     assert twitch_chat.started
     assert twitch_speech.started
+    assert mac_audio_player.started
     assert voicevox.texts == ["テスト"]
     assert twitch_speech.comments == [
         TwitchComment(
