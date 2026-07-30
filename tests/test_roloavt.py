@@ -31,13 +31,19 @@ class FakeTranscriber:
 
 
 class FakeServer:
-    def __init__(self, voicevox: "FakeVoicevox") -> None:
+    def __init__(
+        self,
+        voicevox: "FakeVoicevox",
+        twitch_speech: "FakeTwitchSpeech",
+    ) -> None:
         self.voicevox = voicevox
+        self.twitch_speech = twitch_speech
         self.started = False
 
     async def run(self) -> None:
         self.started = True
         await self.voicevox.submitted.wait()
+        await self.twitch_speech.submitted.wait()
 
 
 class FakeVoicevox:
@@ -77,18 +83,35 @@ class FakeTwitchChat:
         raise AssertionError("unreachable")
 
 
+class FakeTwitchSpeech:
+    def __init__(self) -> None:
+        self.started = False
+        self.comments: list[TwitchComment] = []
+        self.submitted = asyncio.Event()
+
+    async def run(self) -> None:
+        self.started = True
+        await asyncio.Event().wait()
+
+    async def submit(self, comment: TwitchComment) -> None:
+        self.comments.append(comment)
+        self.submitted.set()
+
+
 async def test_run_starts_streaming_and_transcription_together(
     capsys,
 ) -> None:
     transcriber = FakeTranscriber()
     voicevox = FakeVoicevox()
     twitch_chat = FakeTwitchChat()
-    server = FakeServer(voicevox)
+    twitch_speech = FakeTwitchSpeech()
+    server = FakeServer(voicevox, twitch_speech)
     app = RoloaVT(
         server=server,
         transcriber=transcriber,
         voicevox=voicevox,
         twitch_chat=twitch_chat,
+        twitch_speech=twitch_speech,
     )
 
     await app.run()
@@ -98,7 +121,16 @@ async def test_run_starts_streaming_and_transcription_together(
     assert transcriber.stopped
     assert voicevox.started
     assert twitch_chat.started
+    assert twitch_speech.started
     assert voicevox.texts == ["テスト"]
+    assert twitch_speech.comments == [
+        TwitchComment(
+            message_id="message-1",
+            user_id="viewer-1",
+            user_name="Viewer",
+            text="コメント",
+        )
+    ]
     assert (
         capsys.readouterr().out
         == '{"type": "final", "text": "テスト", "isFinal": true}\n'

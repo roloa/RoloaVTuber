@@ -8,6 +8,7 @@ from microphone_transcriber import MicrophoneTranscriber, TranscriptionEvent
 from subtitle_state import SubtitleState
 from twitch_auth import DEFAULT_AUTH_PATH, load_auth
 from twitch_chat_client import TwitchChatClient, TwitchComment
+from twitch_speech_worker import TwitchSpeechWorker
 from voicevox_bridge import VoicevoxBridge
 
 
@@ -22,6 +23,7 @@ class RoloaVT:
         voicevox: VoicevoxBridge | None = None,
         subtitle_state: SubtitleState | None = None,
         twitch_chat: TwitchChatClient | None = None,
+        twitch_speech: TwitchSpeechWorker | None = None,
     ) -> None:
         project_directory = Path(__file__).resolve().parent
         voicevox = voicevox or VoicevoxBridge()
@@ -55,6 +57,7 @@ class RoloaVT:
                 )
             twitch_chat = TwitchChatClient(twitch_auth)
         self.twitch_chat = twitch_chat
+        self.twitch_speech = twitch_speech or TwitchSpeechWorker()
 
     async def run(self) -> None:
         await self.transcriber.start()
@@ -75,16 +78,21 @@ class RoloaVT:
             self.twitch_chat.run(),
             name="twitch-chat-receiver",
         )
-        twitch_logger_task = asyncio.create_task(
-            self._log_twitch_comments(),
-            name="twitch-chat-logger",
+        twitch_processor_task = asyncio.create_task(
+            self._process_twitch_comments(),
+            name="twitch-chat-processor",
+        )
+        twitch_speech_task = asyncio.create_task(
+            self.twitch_speech.run(),
+            name="twitch-speech-synthesis",
         )
         tasks = {
             server_task,
             transcription_task,
             voicevox_task,
             twitch_receiver_task,
-            twitch_logger_task,
+            twitch_processor_task,
+            twitch_speech_task,
         }
 
         try:
@@ -107,10 +115,11 @@ class RoloaVT:
             if event.is_final and event.text:
                 await self.voicevox.submit(event.text)
 
-    async def _log_twitch_comments(self) -> None:
+    async def _process_twitch_comments(self) -> None:
         while True:
             comment = await self.twitch_chat.next_comment()
             print(self._twitch_comment_json(comment), flush=True)
+            await self.twitch_speech.submit(comment)
 
     @staticmethod
     def _event_json(event: TranscriptionEvent) -> str:
