@@ -127,13 +127,13 @@ async def test_twitch_speech_player_and_zundamon_image_are_served() -> None:
     assert server.zundamon_image_path == Path("image/zundamon.png").resolve()
 
 
-def test_subtitle_overlay_polls_safely_once_per_second() -> None:
+def test_subtitle_overlay_polls_safely_every_200_milliseconds() -> None:
     html = Path("subtitle-overlay.html").read_text()
 
     assert 'fetch("/api/subtitle"' in html
     assert "subtitleElement.textContent" in html
     assert "subtitleElement.innerHTML" not in html
-    assert "window.setTimeout(refreshSubtitle, 1000)" in html
+    assert "window.setTimeout(refreshSubtitle, 200)" in html
     assert "background: transparent" in html
 
 

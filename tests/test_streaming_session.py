@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from audio_data import SynthesizedSpeech
 from frame_generator import AnimationMode
 from streaming_session import StreamingSession
-from subtitle_state import SubtitleState
 
 
 class FakeFrameGenerator:
@@ -97,7 +96,6 @@ async def test_session_sends_queued_speech_then_silence() -> None:
 async def test_audio_changes_animation_mode_while_pcm_is_playing() -> None:
     ffmpeg_stream = FakeFFmpegStream()
     speech_queue = asyncio.Queue()
-    subtitle_state = SubtitleState()
     speech_queue.put_nowait(
         SynthesizedSpeech(
             text="テスト",
@@ -112,7 +110,6 @@ async def test_audio_changes_animation_mode_while_pcm_is_playing() -> None:
         FakeFrameGenerator(),
         ffmpeg_stream,
         speech_queue,
-        subtitle_state,
     )
     producer = asyncio.create_task(session._produce_audio())
 
@@ -121,12 +118,8 @@ async def test_audio_changes_animation_mode_while_pcm_is_playing() -> None:
             await asyncio.sleep(0)
 
         assert session.animation_mode is AnimationMode.SPEAKING
-        assert subtitle_state.current().text == "テスト"
-        assert subtitle_state.current().revision == 1
         await asyncio.sleep(0.03)
         assert session.animation_mode is AnimationMode.IDLE
-        assert subtitle_state.current().text == "テスト"
-        assert subtitle_state.current().revision == 1
     finally:
         producer.cancel()
         await asyncio.gather(producer, return_exceptions=True)

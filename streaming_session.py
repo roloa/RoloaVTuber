@@ -5,7 +5,6 @@ from aiohttp import web
 from audio_data import SynthesizedSpeech
 from ffmpeg_stream import FFmpegStream
 from frame_generator import AnimationMode, FrameGenerator
-from subtitle_state import SubtitleState
 
 
 class StreamingSession:
@@ -14,12 +13,10 @@ class StreamingSession:
         frame_generator: FrameGenerator,
         ffmpeg_stream: FFmpegStream,
         speech_queue: asyncio.Queue[SynthesizedSpeech] | None = None,
-        subtitle_state: SubtitleState | None = None,
     ) -> None:
         self.frame_generator = frame_generator
         self.ffmpeg_stream = ffmpeg_stream
         self.speech_queue = speech_queue or asyncio.Queue()
-        self.subtitle_state = subtitle_state or SubtitleState()
         self.animation_mode = AnimationMode.IDLE
 
     async def run(self, response: web.StreamResponse) -> None:
@@ -106,7 +103,6 @@ class StreamingSession:
                     else:
                         self._validate_speech_format(current_speech)
                         pcm_offset = 0
-                        self.subtitle_state.update(current_speech.text)
                         self.animation_mode = AnimationMode.SPEAKING
 
                 if current_speech is not None:

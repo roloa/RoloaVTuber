@@ -124,8 +124,10 @@ class RoloaVT:
         while True:
             event = await self.transcriber.next_event()
             print(self._event_json(event), flush=True)
-            if event.is_final and event.text:
-                await self.voicevox.submit(event.text)
+            if event.is_final is not None and event.text:
+                self.subtitle_state.update(event.text)
+                if event.is_final:
+                    await self.voicevox.submit(event.text)
 
     async def _process_twitch_comments(self) -> None:
         while True:

@@ -214,7 +214,6 @@ class HTTPStreamingServer:
                 self.frame_generator,
                 ffmpeg_stream,
                 self.speech_queue,
-                self.subtitle_state,
             )
 
             try:
