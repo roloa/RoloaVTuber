@@ -7,7 +7,7 @@ from http_streaming_server import HTTPStreamingServer
 from mac_audio_player import MacAudioPlayer
 from microphone_transcriber import MicrophoneTranscriber, TranscriptionEvent
 from subtitle_state import SubtitleState
-from twitch_auth import DEFAULT_AUTH_PATH, load_auth
+from twitch_auth_manager import TwitchAuthManager
 from twitch_chat_client import TwitchChatClient, TwitchComment
 from twitch_speech_worker import TwitchSpeechWorker
 from voicevox_bridge import VoicevoxBridge
@@ -23,6 +23,7 @@ class RoloaVT:
         transcriber: MicrophoneTranscriber | None = None,
         voicevox: VoicevoxBridge | None = None,
         subtitle_state: SubtitleState | None = None,
+        twitch_auth_manager: TwitchAuthManager | None = None,
         twitch_chat: TwitchChatClient | None = None,
         twitch_speech: TwitchSpeechWorker | None = None,
         mac_audio_player: MacAudioPlayer | None = None,
@@ -55,13 +56,9 @@ class RoloaVT:
         self.voicevox = voicevox
         self.subtitle_state = subtitle_state
         if twitch_chat is None:
-            twitch_auth = load_auth(DEFAULT_AUTH_PATH)
-            if twitch_auth is None:
-                raise RuntimeError(
-                    "Twitch authentication is missing. "
-                    "Run launch_twitch_auth.command first."
-                )
-            twitch_chat = TwitchChatClient(twitch_auth)
+            twitch_auth_manager = twitch_auth_manager or TwitchAuthManager()
+            twitch_chat = TwitchChatClient(twitch_auth_manager)
+        self.twitch_auth_manager = twitch_auth_manager
         self.twitch_chat = twitch_chat
         self.twitch_speech = twitch_speech
         self.mac_audio_player = mac_audio_player
@@ -106,6 +103,13 @@ class RoloaVT:
             twitch_speech_task,
             mac_audio_player_task,
         }
+        if self.twitch_auth_manager is not None:
+            tasks.add(
+                asyncio.create_task(
+                    self.twitch_auth_manager.run(),
+                    name="twitch-auth-validation",
+                )
+            )
 
         try:
             done, _ = await asyncio.wait(

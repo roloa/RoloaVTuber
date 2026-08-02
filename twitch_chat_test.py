@@ -1,17 +1,13 @@
 import asyncio
 
-from twitch_auth import DEFAULT_AUTH_PATH, load_auth
 from twitch_chat_client import TwitchChatClient, TwitchChatError
+from twitch_auth_manager import TwitchAuthManager
 
 
 async def main() -> None:
-    auth = load_auth(DEFAULT_AUTH_PATH)
-    if auth is None:
-        raise TwitchChatError(
-            "Twitch認証情報がありません。先にlaunch_twitch_auth.commandを実行してください。"
-        )
-
-    client = TwitchChatClient(auth)
+    auth_manager = TwitchAuthManager()
+    auth = await auth_manager.get_auth()
+    client = TwitchChatClient(auth_manager)
     receiver_task = asyncio.create_task(
         client.run(),
         name="twitch-chat-receiver",

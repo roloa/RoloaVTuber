@@ -6,21 +6,36 @@ import json
 import logging
 
 import aiohttp
+import httpx
 
-from twitch_auth import TwitchAuth
+from twitch_auth import TwitchAuth, TwitchAuthError
+from twitch_auth_manager import TwitchAuthManager
 
 
 TWITCH_EVENTSUB_WEBSOCKET_URL = "wss://eventsub.wss.twitch.tv/ws"
 TWITCH_EVENTSUB_SUBSCRIPTIONS_URL = (
     "https://api.twitch.tv/helix/eventsub/subscriptions"
 )
-RECONNECT_DELAY_SECONDS = 3
+INITIAL_RECONNECT_DELAY_SECONDS = 3
+MAX_RECONNECT_DELAY_SECONDS = 300
 
 logger = logging.getLogger(__name__)
 
 
 class TwitchChatError(RuntimeError):
     pass
+
+
+class TwitchUnauthorizedError(TwitchChatError):
+    def __init__(self, access_token: str) -> None:
+        super().__init__("Twitch OAuth token is invalid")
+        self.access_token = access_token
+
+
+class TwitchRateLimitError(TwitchChatError):
+    def __init__(self, retry_after: float | None = None) -> None:
+        super().__init__("Twitch rate limit exceeded")
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -76,12 +91,12 @@ class TwitchComment:
 class TwitchChatClient:
     def __init__(
         self,
-        auth: TwitchAuth,
+        auth_manager: TwitchAuthManager,
         *,
         websocket_url: str = TWITCH_EVENTSUB_WEBSOCKET_URL,
         subscriptions_url: str = TWITCH_EVENTSUB_SUBSCRIPTIONS_URL,
     ) -> None:
-        self.auth = auth
+        self.auth_manager = auth_manager
         self.websocket_url = websocket_url
         self.subscriptions_url = subscriptions_url
         self.comment_queue: asyncio.Queue[TwitchComment] = asyncio.Queue()
@@ -91,6 +106,7 @@ class TwitchChatClient:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             websocket_url = self.websocket_url
             needs_subscription = True
+            reconnect_delay = INITIAL_RECONNECT_DELAY_SECONDS
             while True:
                 try:
                     reconnect_url = await self._run_connection(
@@ -100,22 +116,97 @@ class TwitchChatClient:
                     )
                 except asyncio.CancelledError:
                     raise
-                except (aiohttp.ClientError, TwitchChatError) as error:
+                except TwitchUnauthorizedError as error:
+                    logger.warning("Twitch OAuth token was rejected; refreshing")
+                    try:
+                        await self.auth_manager.refresh_after_unauthorized(
+                            error.access_token
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except (TwitchAuthError, httpx.HTTPError, OSError) as auth_error:
+                        logger.error("Twitch authentication refresh failed: %s", auth_error)
+                        await asyncio.sleep(reconnect_delay)
+                        reconnect_delay = min(
+                            reconnect_delay * 2,
+                            MAX_RECONNECT_DELAY_SECONDS,
+                        )
+                    else:
+                        reconnect_delay = INITIAL_RECONNECT_DELAY_SECONDS
+                    websocket_url = self.websocket_url
+                    needs_subscription = True
+                    continue
+                except TwitchRateLimitError as error:
+                    delay = max(error.retry_after or 0, reconnect_delay)
+                    logger.warning(
+                        "Twitch rate limit exceeded; retrying in %.0f seconds",
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    reconnect_delay = min(
+                        delay * 2,
+                        MAX_RECONNECT_DELAY_SECONDS,
+                    )
+                    websocket_url = self.websocket_url
+                    needs_subscription = True
+                    continue
+                except aiohttp.WSServerHandshakeError as error:
+                    if error.status == 429:
+                        retry_after = self._retry_after(
+                            error.headers.get("Retry-After")
+                            if error.headers is not None
+                            else None
+                        )
+                        delay = max(retry_after or 0, reconnect_delay)
+                        logger.warning(
+                            "Twitch WebSocket rate limit exceeded; retrying in %.0f seconds",
+                            delay,
+                        )
+                    else:
+                        delay = reconnect_delay
+                        logger.warning(
+                            "Twitch WebSocket disconnected; retrying: %s",
+                            error,
+                        )
+                    await asyncio.sleep(delay)
+                    reconnect_delay = min(
+                        delay * 2,
+                        MAX_RECONNECT_DELAY_SECONDS,
+                    )
+                    websocket_url = self.websocket_url
+                    needs_subscription = True
+                    continue
+                except (
+                    aiohttp.ClientError,
+                    TwitchChatError,
+                    TwitchAuthError,
+                    httpx.HTTPError,
+                    OSError,
+                ) as error:
                     logger.warning(
                         "Twitch WebSocket disconnected; retrying: %s",
                         error,
                     )
-                    await asyncio.sleep(RECONNECT_DELAY_SECONDS)
+                    await asyncio.sleep(reconnect_delay)
+                    reconnect_delay = min(
+                        reconnect_delay * 2,
+                        MAX_RECONNECT_DELAY_SECONDS,
+                    )
                     websocket_url = self.websocket_url
                     needs_subscription = True
                     continue
 
                 if reconnect_url is not None:
+                    reconnect_delay = INITIAL_RECONNECT_DELAY_SECONDS
                     websocket_url = reconnect_url
                     needs_subscription = False
                     continue
 
-                await asyncio.sleep(RECONNECT_DELAY_SECONDS)
+                await asyncio.sleep(reconnect_delay)
+                reconnect_delay = min(
+                    reconnect_delay * 2,
+                    MAX_RECONNECT_DELAY_SECONDS,
+                )
                 websocket_url = self.websocket_url
                 needs_subscription = True
 
@@ -126,16 +217,22 @@ class TwitchChatClient:
         self,
         session: aiohttp.ClientSession,
         session_id: str,
+        auth: TwitchAuth,
     ) -> None:
         async with session.post(
             self.subscriptions_url,
             headers={
-                "Authorization": f"Bearer {self.auth.access_token}",
-                "Client-Id": self.auth.client_id,
+                "Authorization": f"Bearer {auth.access_token}",
+                "Client-Id": auth.client_id,
                 "Content-Type": "application/json",
             },
-            json=self.subscription_payload(session_id),
+            json=self.subscription_payload(session_id, auth),
         ) as response:
+            if response.status == 401:
+                raise TwitchUnauthorizedError(auth.access_token)
+            if response.status == 429:
+                retry_after = self._retry_after(response.headers.get("Retry-After"))
+                raise TwitchRateLimitError(retry_after)
             if response.status != 202:
                 detail = await response.text()
                 raise TwitchChatError(
@@ -143,13 +240,17 @@ class TwitchChatClient:
                     f"(HTTP {response.status}): {detail}"
                 )
 
-    def subscription_payload(self, session_id: str) -> dict[str, object]:
+    def subscription_payload(
+        self,
+        session_id: str,
+        auth: TwitchAuth,
+    ) -> dict[str, object]:
         return {
             "type": "channel.chat.message",
             "version": "1",
             "condition": {
-                "broadcaster_user_id": self.auth.user_id,
-                "user_id": self.auth.user_id,
+                "broadcaster_user_id": auth.user_id,
+                "user_id": auth.user_id,
             },
             "transport": {
                 "method": "websocket",
@@ -164,6 +265,7 @@ class TwitchChatClient:
         *,
         needs_subscription: bool,
     ) -> str | None:
+        auth = await self.auth_manager.get_auth()
         async with session.ws_connect(
             websocket_url,
             heartbeat=20,
@@ -171,7 +273,7 @@ class TwitchChatClient:
             welcome = await websocket.receive_json()
             session_id = self._welcome_session_id(welcome)
             if needs_subscription:
-                await self._subscribe(session, session_id)
+                await self._subscribe(session, session_id, auth)
 
             async for websocket_message in websocket:
                 if websocket_message.type == aiohttp.WSMsgType.TEXT:
@@ -191,6 +293,15 @@ class TwitchChatClient:
                         f"Twitch WebSocket error: {websocket.exception()}"
                     )
         return None
+
+    @staticmethod
+    def _retry_after(value: str | None) -> float | None:
+        if value is None:
+            return None
+        try:
+            return max(float(value), 0)
+        except ValueError:
+            return None
 
     async def _handle_message(self, raw_message: str) -> str | None:
         try:

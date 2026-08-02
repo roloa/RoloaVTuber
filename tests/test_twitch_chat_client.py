@@ -1,7 +1,14 @@
 import json
 
+import pytest
+
 from twitch_auth import TwitchAuth
-from twitch_chat_client import TwitchChatClient, TwitchComment
+from twitch_chat_client import (
+    TwitchChatClient,
+    TwitchComment,
+    TwitchRateLimitError,
+    TwitchUnauthorizedError,
+)
 
 
 def make_auth() -> TwitchAuth:
@@ -14,6 +21,50 @@ def make_auth() -> TwitchAuth:
         scopes=("user:read:chat",),
         expires_in=3600,
     )
+
+
+class FakeAuthManager:
+    def __init__(self, auth: TwitchAuth | None = None) -> None:
+        self.auth = auth or make_auth()
+        self.rejected_tokens: list[str] = []
+
+    async def get_auth(self) -> TwitchAuth:
+        return self.auth
+
+    async def refresh_after_unauthorized(
+        self,
+        rejected_access_token: str,
+    ) -> TwitchAuth:
+        self.rejected_tokens.append(rejected_access_token)
+        return self.auth
+
+
+class FakeResponse:
+    def __init__(
+        self,
+        status: int,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.status = status
+        self.headers = headers or {}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback) -> None:
+        return None
+
+    async def text(self) -> str:
+        return "test response"
+
+
+class FakeSession:
+    def __init__(self, response: FakeResponse) -> None:
+        self.response = response
+
+    def post(self, *args, **kwargs) -> FakeResponse:
+        return self.response
 
 
 def test_comment_is_parsed_from_chat_notification() -> None:
@@ -52,9 +103,10 @@ def test_non_chat_notification_is_ignored() -> None:
 
 
 def test_subscription_uses_authenticated_users_channel() -> None:
-    client = TwitchChatClient(make_auth())
+    auth = make_auth()
+    client = TwitchChatClient(FakeAuthManager(auth))  # type: ignore[arg-type]
 
-    assert client.subscription_payload("session-1") == {
+    assert client.subscription_payload("session-1", auth) == {
         "type": "channel.chat.message",
         "version": "1",
         "condition": {
@@ -68,8 +120,38 @@ def test_subscription_uses_authenticated_users_channel() -> None:
     }
 
 
+async def test_subscription_401_identifies_rejected_token() -> None:
+    auth = make_auth()
+    client = TwitchChatClient(FakeAuthManager(auth))  # type: ignore[arg-type]
+    session = FakeSession(FakeResponse(401))
+
+    with pytest.raises(TwitchUnauthorizedError) as error:
+        await client._subscribe(  # type: ignore[arg-type]
+            session,
+            "session-1",
+            auth,
+        )
+
+    assert error.value.access_token == "test-access"
+
+
+async def test_subscription_429_uses_retry_after_header() -> None:
+    auth = make_auth()
+    client = TwitchChatClient(FakeAuthManager(auth))  # type: ignore[arg-type]
+    session = FakeSession(FakeResponse(429, headers={"Retry-After": "30"}))
+
+    with pytest.raises(TwitchRateLimitError) as error:
+        await client._subscribe(  # type: ignore[arg-type]
+            session,
+            "session-1",
+            auth,
+        )
+
+    assert error.value.retry_after == 30
+
+
 async def test_notification_is_queued() -> None:
-    client = TwitchChatClient(make_auth())
+    client = TwitchChatClient(FakeAuthManager())  # type: ignore[arg-type]
     message = {
         "metadata": {
             "message_type": "notification",
@@ -96,7 +178,7 @@ async def test_notification_is_queued() -> None:
 
 
 async def test_reconnect_message_returns_twitch_reconnect_url() -> None:
-    client = TwitchChatClient(make_auth())
+    client = TwitchChatClient(FakeAuthManager())  # type: ignore[arg-type]
     message = {
         "metadata": {
             "message_type": "session_reconnect",
