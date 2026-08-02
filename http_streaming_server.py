@@ -116,7 +116,8 @@ class HTTPStreamingServer:
         subtitle = self.subtitle_state.current()
         return web.json_response(
             {
-                "text": subtitle.text,
+                "confirmed": subtitle.confirmed,
+                "live": subtitle.live,
                 "revision": subtitle.revision,
             },
             headers={

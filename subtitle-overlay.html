@@ -20,11 +20,13 @@
       justify-content: flex-start;
     }
 
-    #subtitle {
+    #subtitles {
       width: 90vw;
       max-width: 90vw;
       margin: 0 5vw 6vh;
-      color: #fff;
+    }
+
+    .subtitle {
       font-family:
         -apple-system,
         BlinkMacSystemFont,
@@ -42,16 +44,28 @@
       text-shadow: 0 3px 8px rgb(0 0 0 / 80%);
     }
 
-    #subtitle:empty {
+    #confirmed-subtitle {
+      color: #fff;
+    }
+
+    #live-subtitle {
+      color: rgb(255 255 255 / 72%);
+    }
+
+    .subtitle:empty {
       display: none;
     }
   </style>
 </head>
 <body>
-  <div id="subtitle" aria-live="polite"></div>
+  <div id="subtitles" aria-live="polite">
+    <div id="confirmed-subtitle" class="subtitle"></div>
+    <div id="live-subtitle" class="subtitle"></div>
+  </div>
 
   <script>
-    const subtitleElement = document.getElementById("subtitle");
+    const confirmedElement = document.getElementById("confirmed-subtitle");
+    const liveElement = document.getElementById("live-subtitle");
     let currentRevision = -1;
 
     async function refreshSubtitle() {
@@ -65,13 +79,14 @@
 
         const subtitle = await response.json();
         if (subtitle.revision !== currentRevision) {
-          subtitleElement.textContent = subtitle.text ?? "";
+          confirmedElement.textContent = subtitle.confirmed ?? "";
+          liveElement.textContent = subtitle.live ?? "";
           currentRevision = subtitle.revision;
         }
       } catch (error) {
         console.error("Failed to refresh subtitle:", error);
       } finally {
-      window.setTimeout(refreshSubtitle, 200);
+        window.setTimeout(refreshSubtitle, 200);
       }
     }
 

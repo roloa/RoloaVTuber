@@ -25,7 +25,8 @@ class FakeMacAudioPlayer:
 
 async def test_subtitle_api_returns_latest_text_without_cache() -> None:
     subtitle_state = SubtitleState()
-    subtitle_state.update("最新の字幕です。")
+    subtitle_state.confirm("確定した字幕です。")
+    subtitle_state.update_live("途中の字幕")
     server = HTTPStreamingServer(
         frame_generator=FakeFrameGenerator(),
         subtitle_state=subtitle_state,
@@ -39,8 +40,9 @@ async def test_subtitle_api_returns_latest_text_without_cache() -> None:
         "no-store, no-cache, must-revalidate"
     )
     assert json.loads(response.text) == {
-        "text": "最新の字幕です。",
-        "revision": 1,
+        "confirmed": "確定した字幕です。",
+        "live": "途中の字幕",
+        "revision": 2,
     }
 
 
@@ -131,13 +133,16 @@ def test_subtitle_overlay_polls_safely_every_200_milliseconds() -> None:
     html = Path("subtitle-overlay.html").read_text()
 
     assert 'fetch("/api/subtitle"' in html
-    assert "subtitleElement.textContent" in html
-    assert "subtitleElement.innerHTML" not in html
+    assert "confirmedElement.textContent" in html
+    assert "liveElement.textContent" in html
+    assert ".innerHTML" not in html
     assert "window.setTimeout(refreshSubtitle, 200)" in html
     assert "background: transparent" in html
     assert "justify-content: flex-start" in html
     assert "width: 90vw" in html
     assert "text-align: left" in html
+    assert 'id="confirmed-subtitle"' in html
+    assert 'id="live-subtitle"' in html
 
 
 def test_twitch_speech_player_polls_only_when_audio_is_not_playing() -> None:

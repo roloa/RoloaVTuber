@@ -144,7 +144,8 @@ async def test_run_starts_streaming_and_transcription_together(
     assert twitch_speech.started
     assert mac_audio_player.started
     assert voicevox.texts == ["テスト"]
-    assert subtitle_state.current().text == "テスト"
+    assert subtitle_state.current().confirmed == "テスト"
+    assert subtitle_state.current().live == ""
     assert subtitle_state.current().revision == 2
     assert twitch_speech.comments == [
         TwitchComment(
