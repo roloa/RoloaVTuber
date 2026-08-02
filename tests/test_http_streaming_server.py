@@ -135,6 +135,9 @@ def test_subtitle_overlay_polls_safely_every_200_milliseconds() -> None:
     assert "subtitleElement.innerHTML" not in html
     assert "window.setTimeout(refreshSubtitle, 200)" in html
     assert "background: transparent" in html
+    assert "justify-content: flex-start" in html
+    assert "width: 90vw" in html
+    assert "text-align: left" in html
 
 
 def test_twitch_speech_player_polls_only_when_audio_is_not_playing() -> None:
