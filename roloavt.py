@@ -2,6 +2,7 @@ import asyncio
 import json
 from pathlib import Path
 
+from console_command_reader import ConsoleCommandReader
 from frame_generator import FrameGenerator
 from http_streaming_server import HTTPStreamingServer
 from mac_audio_player import MacAudioPlayer
@@ -21,6 +22,7 @@ class RoloaVT:
         locale: str = "ja-JP",
         server: HTTPStreamingServer | None = None,
         transcriber: MicrophoneTranscriber | None = None,
+        console_commands: ConsoleCommandReader | None = None,
         voicevox: VoicevoxBridge | None = None,
         subtitle_state: SubtitleState | None = None,
         twitch_auth_manager: TwitchAuthManager | None = None,
@@ -53,6 +55,9 @@ class RoloaVT:
 
         self.server = server
         self.transcriber = transcriber or MicrophoneTranscriber(locale=locale)
+        self.console_commands = console_commands or ConsoleCommandReader(
+            self.transcriber
+        )
         self.voicevox = voicevox
         self.subtitle_state = subtitle_state
         if twitch_chat is None:
@@ -73,6 +78,10 @@ class RoloaVT:
         transcription_task = asyncio.create_task(
             self._process_transcription_events(),
             name="microphone-transcription",
+        )
+        console_commands_task = asyncio.create_task(
+            self.console_commands.run(),
+            name="console-language-commands",
         )
         voicevox_task = asyncio.create_task(
             self.voicevox.run(),
@@ -97,6 +106,7 @@ class RoloaVT:
         tasks = {
             server_task,
             transcription_task,
+            console_commands_task,
             voicevox_task,
             twitch_receiver_task,
             twitch_processor_task,

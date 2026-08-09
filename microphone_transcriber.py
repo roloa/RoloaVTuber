@@ -53,6 +53,7 @@ class MicrophoneTranscriber:
         self._output_transport: asyncio.ReadTransport | None = None
         self._output_reader: asyncio.StreamReader | None = None
         self._launcher: asyncio.subprocess.Process | None = None
+        self._locale_lock = asyncio.Lock()
 
     async def start(self) -> None:
         if self._launcher is not None:
@@ -115,6 +116,18 @@ class MicrophoneTranscriber:
         if not line:
             raise EOFError("SpeechBridge closed its output stream")
         return TranscriptionEvent.from_json(line)
+
+    async def switch_locale(self, locale: str) -> bool:
+        async with self._locale_lock:
+            if locale == self.locale:
+                return False
+            if self._launcher is None:
+                raise RuntimeError("SpeechBridge is not running")
+
+            self.send_command({"command": "stop"})
+            self.send_command({"command": "start", "locale": locale})
+            self.locale = locale
+            return True
 
     def send_command(self, command: dict[str, str]) -> None:
         if self._input_fd is None:
